@@ -85,6 +85,18 @@ return JSON.stringify({t:document.title,u:location.href,x:parts.join('\n\n'),l:!
         } catch (_: Exception) { }
     }
 
+    /** Igual a archive(), mas a partir de um arquivo em disco (sem carregar tudo na memória: serve para arquivos grandes). */
+    fun archiveFile(ctx: Context, projectId: String, name: String, src: File) {
+        try {
+            val clean = name.replace(Regex("[^\\w.\\-]+"), "_").trim('.').ifEmpty { "arquivo" }
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val dirF = archiveDir(ctx, projectId)
+            val crc = fileCrc(src)
+            val dup = dirF.listFiles()?.any { it.isFile && it.length() == src.length() && fileCrc(it) == crc } == true
+            if (!dup) src.copyTo(File(dirF, "$stamp-$clean"), overwrite = true)
+        } catch (_: Exception) { }
+    }
+
     /** Guarda a conversa da aba. Só reescreve se mudou e se veio conteúdo de verdade. */
     fun save(ctx: Context, tabId: String, s: Snap) {
         if (s.text.length < 40) return

@@ -474,6 +474,66 @@ class MainActivity : AppCompatActivity() {
 
     private val dlTokens: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
 
+    private class DlSession(val file: java.io.File, val out: java.io.OutputStream, val mime: String, val name: String, val total: Long) {
+        @Volatile var written = 0L
+        @Volatile var nextPct = 20
+    }
+    private val dlSessions = java.util.concurrent.ConcurrentHashMap<String, DlSession>()
+
+    private fun dlAbort(token: String) {
+        dlTokens.remove(token)
+        val ss = dlSessions.remove(token) ?: return
+        try { ss.out.close() } catch (_: Exception) { }
+        try { ss.file.delete() } catch (_: Exception) { }
+    }
+
+    private fun fileLooksZip(f: java.io.File): Boolean = try {
+        f.inputStream().use { i ->
+            val h = ByteArray(4)
+            i.read(h) == 4 && h[0] == 0x50.toByte() && h[1] == 0x4B.toByte() && h[2] == 0x03.toByte() && h[3] == 0x04.toByte()
+        }
+    } catch (_: Exception) { false }
+
+    /** ZIPs até este tamanho ainda são lidos para a memória para a entrega automática ao GitHub; acima disso só são salvos. */
+    private val ZIP_DELIVER_MAX = 120L * 1024 * 1024
+
+    /**
+     * Fecha um download que já está num arquivo temporário: salva em Downloads (streaming, qualquer tamanho),
+     * guarda a cópia do projeto e, se for ZIP de tamanho razoável, segue para a entrega no GitHub.
+     * Roda fora da thread principal.
+     */
+    private fun finishDownload(tmp: java.io.File, rawName: String, mime: String, knownName: String? = null) {
+        try {
+            val fin = knownName ?: run {
+                val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
+                val clean = rawName.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]"), "_").trim()
+                if (clean.isEmpty()) "claude_" + System.currentTimeMillis() + "." + ext
+                else if (!clean.contains('.')) clean + "." + ext else clean
+            }
+            val folder = DownloadFolders.current(this)
+            saveFileToDownloads(tmp, fin, folder, mime)
+            Handoff.archiveFile(this, Projects.current(this)?.id ?: "", fin, tmp)
+            val size = tmp.length()
+            val ext = fin.substringAfterLast('.', "").lowercase()
+            val zipLike = ext == "zip" || ((ext == "bin" || ext.isEmpty()) && fileLooksZip(tmp))
+            if (zipLike && size > ZIP_DELIVER_MAX) {
+                runOnUiThread { say("Salvo em Downloads/" + DownloadFolders.label(folder, fin) + " (grande demais para enviar ao GitHub automaticamente)", true) }
+            } else if (zipLike) {
+                val bytes = tmp.readBytes()
+                runOnUiThread {
+                    say("Salvo em Downloads/" + DownloadFolders.label(folder, fin), true)
+                    maybeDeliverZip(fin, bytes)
+                }
+            } else {
+                runOnUiThread { say("Salvo em Downloads/" + DownloadFolders.label(folder, fin), true) }
+            }
+        } catch (e: Throwable) {
+            runOnUiThread { say("Falha ao salvar o arquivo", true) }
+        } finally {
+            try { tmp.delete() } catch (_: Exception) { }
+        }
+    }
+
     inner class Bridge {
         /** O JS do botão + pergunta se deve abrir o seletor direto (desligado enquanto o app mesmo está anexando). */
         @JavascriptInterface
@@ -502,6 +562,49 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun fail(token: String) {
             dlTokens.remove(token)
+            runOnUiThread { say("Não foi possível baixar", true) }
+        }
+
+        // ── download em pedaços: o arquivo vai direto para o disco, sem limite de tamanho ──
+        @JavascriptInterface
+        fun dlBegin(token: String, mime: String, name: String, total: Double) {
+            if (!dlTokens.contains(token)) return
+            try {
+                val f = java.io.File(cacheDir, "dl_" + token + ".part")
+                dlSessions[token] = DlSession(f, java.io.BufferedOutputStream(java.io.FileOutputStream(f), 256 * 1024), mime, name, total.toLong())
+            } catch (e: Exception) {
+                dlTokens.remove(token)
+                runOnUiThread { say("Falha ao iniciar o download", true) }
+            }
+        }
+        @JavascriptInterface
+        fun dlChunk(token: String, b64: String) {
+            val ss = dlSessions[token] ?: return
+            try {
+                val chunk = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                synchronized(ss) { ss.out.write(chunk); ss.written += chunk.size }
+                if (ss.total > 0) {
+                    val pct = (ss.written * 100 / ss.total).toInt()
+                    if (pct >= ss.nextPct) {
+                        ss.nextPct = pct + 20
+                        runOnUiThread { say("Baixando… $pct%") }
+                    }
+                }
+            } catch (e: Exception) {
+                dlAbort(token)
+                runOnUiThread { say("Falha ao salvar o arquivo", true) }
+            }
+        }
+        @JavascriptInterface
+        fun dlEnd(token: String) {
+            val ss = dlSessions.remove(token) ?: return
+            dlTokens.remove(token)
+            try { ss.out.flush(); ss.out.close() } catch (_: Exception) { }
+            Thread { finishDownload(ss.file, ss.name, ss.mime) }.start()
+        }
+        @JavascriptInterface
+        fun dlFail(token: String) {
+            dlAbort(token)
             runOnUiThread { say("Não foi possível baixar", true) }
         }
 
@@ -583,9 +686,17 @@ class MainActivity : AppCompatActivity() {
                 val mt = if (mime.isNullOrBlank() || mime.contains("'")) "application/octet-stream" else mime
                 val tk = java.util.UUID.randomUUID().toString()
                 dlTokens.add(tk)
-                val js = "(function(){var fn=window.__lastDl||'';window.__lastDl='';var x=new XMLHttpRequest();x.open('GET','" + u + "',true);x.responseType='blob';" +
-                    "x.onload=function(){var r=new FileReader();r.onloadend=function(){AndroidDl.save('" + tk + "',r.result,'" + mt + "',fn);};r.readAsDataURL(x.response);};" +
-                    "x.onerror=function(){AndroidDl.fail('" + tk + "');};x.send();})()"
+                // Em pedaços de ~700 KB direto para o disco: não depende do tamanho do arquivo (nada de base64 único gigante)
+                val js = "(function(){var fn=window.__lastDl||'';window.__lastDl='';var T='" + tk + "',M='" + mt + "',CH=786432;" +
+                    "var x=new XMLHttpRequest();x.open('GET','" + u + "',true);x.responseType='blob';" +
+                    "x.onload=function(){var b=x.response,n=b.size,o=0;" +
+                    "try{AndroidDl.dlBegin(T,M,fn,n);}catch(e){return;}" +
+                    "function nx(){if(o>=n){AndroidDl.dlEnd(T);return;}" +
+                    "var r=new FileReader();r.onerror=function(){AndroidDl.dlFail(T);};" +
+                    "r.onloadend=function(){if(r.error)return;AndroidDl.dlChunk(T,String(r.result).substring(String(r.result).indexOf(',')+1));o+=CH;setTimeout(nx,0);};" +
+                    "r.readAsDataURL(b.slice(o,Math.min(o+CH,n)));}" +
+                    "nx();};" +
+                    "x.onerror=function(){AndroidDl.dlFail(T);};x.send();})()"
                 w.evaluateJavascript(js, null)
                 say("Baixando…")
                 return@setDownloadListener
@@ -604,17 +715,13 @@ class MainActivity : AppCompatActivity() {
                     try {
                         val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
                         c.connectTimeout = 30000
-                        c.readTimeout = 120000
+                        c.readTimeout = 300000
                         c.setRequestProperty("User-Agent", ua)
                         if (ck != null) c.setRequestProperty("Cookie", ck)
                         if (c.responseCode !in 200..299) throw Exception("HTTP " + c.responseCode)
-                        val bytes = c.inputStream.use { it.readBytes() }
-                        saveBytes(bytes, zipName, "application/zip", zipFolder)
-                        Handoff.archive(this, Projects.current(this)?.id ?: "", zipName, bytes)
-                        runOnUiThread {
-                            say("Salvo em Downloads/" + DownloadFolders.label(zipFolder, zipName), true)
-                            maybeDeliverZip(zipName, bytes)
-                        }
+                        val tmpF = java.io.File(cacheDir, "dl_" + System.currentTimeMillis() + ".part")
+                        c.inputStream.use { inp -> tmpF.outputStream().use { out -> inp.copyTo(out, 256 * 1024) } }
+                        finishDownload(tmpF, zipName, "application/zip", zipName)
                     } catch (e: Exception) {
                         // não deu pelo app: cai no download normal
                         runOnUiThread { enqueueDownload(u, ua, cd, mime, w) }
@@ -1360,11 +1467,11 @@ window.addEventListener('click',function(e){
         }.start()
     }
 
-    private fun saveFileToDownloads(f: java.io.File, name: String, folder: String = DownloadFolders.current(this)) {
+    private fun saveFileToDownloads(f: java.io.File, name: String, folder: String = DownloadFolders.current(this), mime: String = "application/zip") {
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             val v = android.content.ContentValues()
             v.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
-            v.put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/zip")
+            v.put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
             v.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, DownloadFolders.relPath(folder))
             val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
             contentResolver.openOutputStream(uri)!!.use { o -> f.inputStream().use { it.copyTo(o) } }

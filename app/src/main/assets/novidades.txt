@@ -1,3 +1,10 @@
+#id 2026-11-29-a
+#titulo Downloads de qualquer tamanho
+- Arquivos grandes que o Claude gera agora baixam direto aqui no app: antes o arquivo inteiro passava de uma vez por dentro do app e falhava quando era grande; agora vai em pedaços e é gravado direto no disco, sem limite de tamanho
+- Mostra o andamento (%) enquanto baixa arquivos grandes
+- ZIPs baixados por link também são gravados direto no disco, sem carregar tudo na memória
+- ZIPs acima de 120 MB são salvos em Downloads normalmente; só não seguem para o envio automático ao GitHub
+
 #id 2026-11-26-a
 #titulo Pasta por repositório e favoritos nos downloads
 - Tudo que você baixa agora vai para uma pasta própria do repositório do Projeto atual, criada sozinha: Downloads/nome-do-repositório/arquivo
