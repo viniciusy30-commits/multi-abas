@@ -701,16 +701,37 @@ class MainActivity : AppCompatActivity() {
                 say("Baixando…")
                 return@setDownloadListener
             }
+            // data: (HTML, texto, imagens gerados na página): o DownloadManager não suporta, então decodifica aqui
+            if (u.startsWith("data:")) {
+                val mt0 = u.substringAfter("data:").substringBefore(",").substringBefore(";").ifBlank { mime ?: "application/octet-stream" }
+                w.evaluateJavascript("(function(){var f=window.__lastDl||'';window.__lastDl='';return f;})()") { r ->
+                    val fn = (r ?: "").trim().removeSurrounding("\"").replace("\\\"", "\"")
+                    Thread {
+                        try {
+                            val head = u.substringAfter("data:").substringBefore(",")
+                            val body = u.substringAfter(",")
+                            val bytes = if (head.contains(";base64")) android.util.Base64.decode(body, android.util.Base64.DEFAULT)
+                                else java.net.URLDecoder.decode(body.replace("+", "%2B"), "UTF-8").toByteArray(Charsets.UTF_8)
+                            val tmpF = java.io.File(cacheDir, "dl_" + System.currentTimeMillis() + ".part")
+                            tmpF.writeBytes(bytes)
+                            finishDownload(tmpF, fn, mt0)
+                        } catch (e: Throwable) {
+                            runOnUiThread { say("Não foi possível baixar", true) }
+                        }
+                    }.start()
+                }
+                say("Baixando…")
+                return@setDownloadListener
+            }
             val name = URLUtil.guessFileName(u, cd, mime)
-            val looksZip = name.lowercase().endsWith(".zip") || (mime ?: "").lowercase().contains("zip")
-            if (looksZip && u.startsWith("http") && Projects.current(this) != null && Projects.token(this).isNotBlank()) {
-                // ZIP: baixa dentro do app para poder entregar no GitHub (DownloadManager não devolve os bytes)
-                val zipName = if (name.lowercase().endsWith(".zip")) name else name.substringBeforeLast('.', name) + ".zip"
+            if (u.startsWith("http")) {
+                // Baixa dentro do app (com os cookies da sessão), em streaming, qualquer tipo e tamanho.
+                // DownloadManager só como último recurso: sem os cookies ele costuma dar "Falha no download".
                 val ck = try {
                     if (profilesOk) WebViewCompat.getProfile(w).cookieManager.getCookie(u) else CookieManager.getInstance().getCookie(u)
                 } catch (_: Exception) { null }
-                val zipFolder = DownloadFolders.current(this)
-                say("Baixando " + DownloadFolders.label(zipFolder, zipName) + "…")
+                val folder0 = DownloadFolders.current(this)
+                say("Baixando " + DownloadFolders.label(folder0, name) + "…")
                 Thread {
                     try {
                         val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
@@ -721,9 +742,10 @@ class MainActivity : AppCompatActivity() {
                         if (c.responseCode !in 200..299) throw Exception("HTTP " + c.responseCode)
                         val tmpF = java.io.File(cacheDir, "dl_" + System.currentTimeMillis() + ".part")
                         c.inputStream.use { inp -> tmpF.outputStream().use { out -> inp.copyTo(out, 256 * 1024) } }
-                        finishDownload(tmpF, zipName, "application/zip", zipName)
+                        val isZip = name.lowercase().endsWith(".zip") || (mime ?: "").lowercase().contains("zip")
+                        val fin = if (isZip && !name.lowercase().endsWith(".zip")) name.substringBeforeLast('.', name) + ".zip" else name
+                        finishDownload(tmpF, fin, mime ?: c.contentType ?: "application/octet-stream", fin)
                     } catch (e: Exception) {
-                        // não deu pelo app: cai no download normal
                         runOnUiThread { enqueueDownload(u, ua, cd, mime, w) }
                     }
                 }.start()
