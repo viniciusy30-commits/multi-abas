@@ -480,7 +480,40 @@ class MainActivity : AppCompatActivity() {
     }
     private val dlSessions = java.util.concurrent.ConcurrentHashMap<String, DlSession>()
 
+    private class HttpReq(val url: String, val ua: String, val cd: String?, val mime: String?, val cookie: String?, val referer: String, val name: String, val web: WebView)
+    private val httpReqs = java.util.concurrent.ConcurrentHashMap<String, HttpReq>()
+
+    /** Plano B: baixa pelo app (HttpURLConnection) com cookies e cabeçalhos de navegador. Mostra o motivo exato se falhar. */
+    private fun nativeHttpDownload(rq: HttpReq, jsReason: String) {
+        var code = 0
+        var err = ""
+        try {
+            val c = java.net.URL(rq.url).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 30000
+            c.readTimeout = 300000
+            c.instanceFollowRedirects = true
+            c.setRequestProperty("User-Agent", rq.ua)
+            c.setRequestProperty("Accept", "*/*")
+            c.setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+            if (rq.referer.isNotBlank()) c.setRequestProperty("Referer", rq.referer)
+            if (rq.cookie != null) c.setRequestProperty("Cookie", rq.cookie)
+            code = c.responseCode
+            if (code !in 200..299) throw Exception("HTTP $code")
+            val tmpF = java.io.File(cacheDir, "dl_" + System.currentTimeMillis() + ".part")
+            c.inputStream.use { inp -> tmpF.outputStream().use { out -> inp.copyTo(out, 256 * 1024) } }
+            finishDownload(tmpF, rq.name, (rq.mime?.takeIf { it.isNotBlank() } ?: c.contentType ?: "application/octet-stream").substringBefore(';').trim(), rq.name)
+            return
+        } catch (e: Exception) {
+            err = e.message ?: e.javaClass.simpleName
+        }
+        // Sem resposta de servidor (rede caiu etc.): ainda vale tentar o gerenciador do Android. Com 401/403/404 ele só falharia sem explicar.
+        if (code == 0) { runOnUiThread { enqueueDownload(rq.url, rq.ua, rq.cd, rq.mime, rq.web) }; return }
+        Handoff.log(this, Projects.current(this)?.id ?: "", "Download falhou: " + rq.url.take(120) + " | app: " + jsReason + " | direto: " + err)
+        runOnUiThread { say("Não foi possível baixar (no app: $jsReason; direto: $err)", true) }
+    }
+
     private fun dlAbort(token: String) {
+        httpReqs.remove(token)
         dlTokens.remove(token)
         val ss = dlSessions.remove(token) ?: return
         try { ss.out.close() } catch (_: Exception) { }
@@ -571,7 +604,7 @@ class MainActivity : AppCompatActivity() {
             if (!dlTokens.contains(token)) return
             try {
                 val f = java.io.File(cacheDir, "dl_" + token + ".part")
-                dlSessions[token] = DlSession(f, java.io.BufferedOutputStream(java.io.FileOutputStream(f), 256 * 1024), mime, name, total.toLong())
+                dlSessions[token] = DlSession(f, java.io.BufferedOutputStream(java.io.FileOutputStream(f), 256 * 1024), mime.substringBefore(';').trim().ifEmpty { "application/octet-stream" }, name, total.toLong())
             } catch (e: Exception) {
                 dlTokens.remove(token)
                 runOnUiThread { say("Falha ao iniciar o download", true) }
@@ -597,10 +630,23 @@ class MainActivity : AppCompatActivity() {
         }
         @JavascriptInterface
         fun dlEnd(token: String) {
+            httpReqs.remove(token)
             val ss = dlSessions.remove(token) ?: return
             dlTokens.remove(token)
             try { ss.out.flush(); ss.out.close() } catch (_: Exception) { }
             Thread { finishDownload(ss.file, ss.name, ss.mime) }.start()
+        }
+        /** O download feito dentro da página falhou: descarta o que veio pela metade e tenta o plano B. */
+        @JavascriptInterface
+        fun dlHttpFail(token: String, reason: String) {
+            dlSessions.remove(token)?.let { ss ->
+                try { ss.out.close() } catch (_: Exception) { }
+                try { ss.file.delete() } catch (_: Exception) { }
+            }
+            val rq = httpReqs.remove(token)
+            val had = dlTokens.remove(token)
+            if (rq == null || !had) return
+            Thread { nativeHttpDownload(rq, reason) }.start()
         }
         @JavascriptInterface
         fun dlFail(token: String) {
@@ -725,35 +771,46 @@ class MainActivity : AppCompatActivity() {
             }
             val name = URLUtil.guessFileName(u, cd, mime)
             if (u.startsWith("http")) {
-                // Baixa dentro do app (com os cookies da sessão), em streaming, qualquer tipo e tamanho.
-                // DownloadManager só como último recurso: sem os cookies ele costuma dar "Falha no download".
+                val isZip = name.lowercase().endsWith(".zip") || (mime ?: "").lowercase().contains("zip")
+                val fin = if (isZip && !name.lowercase().endsWith(".zip")) name.substringBeforeLast('.', name) + ".zip" else name
                 val ck = try {
                     if (profilesOk) WebViewCompat.getProfile(w).cookieManager.getCookie(u) else CookieManager.getInstance().getCookie(u)
                 } catch (_: Exception) { null }
-                val folder0 = DownloadFolders.current(this)
-                say("Baixando " + DownloadFolders.label(folder0, name) + "…")
-                Thread {
-                    try {
-                        val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
-                        c.connectTimeout = 30000
-                        c.readTimeout = 300000
-                        c.setRequestProperty("User-Agent", ua)
-                        if (ck != null) c.setRequestProperty("Cookie", ck)
-                        if (c.responseCode !in 200..299) throw Exception("HTTP " + c.responseCode)
-                        val tmpF = java.io.File(cacheDir, "dl_" + System.currentTimeMillis() + ".part")
-                        c.inputStream.use { inp -> tmpF.outputStream().use { out -> inp.copyTo(out, 256 * 1024) } }
-                        val isZip = name.lowercase().endsWith(".zip") || (mime ?: "").lowercase().contains("zip")
-                        val fin = if (isZip && !name.lowercase().endsWith(".zip")) name.substringBeforeLast('.', name) + ".zip" else name
-                        finishDownload(tmpF, fin, mime ?: c.contentType ?: "application/octet-stream", fin)
-                    } catch (e: Exception) {
-                        runOnUiThread { enqueueDownload(u, ua, cd, mime, w) }
-                    }
-                }.start()
+                val tk = java.util.UUID.randomUUID().toString()
+                dlTokens.add(tk)
+                httpReqs[tk] = HttpReq(u, ua, cd, mime, ck, w.url ?: "", fin, w)
+                // 1º: baixa DE DENTRO da página (fetch com a sessão real do Claude, igual ao navegador), em pedaços direto para o disco.
+                // Se isso falhar (CORS, erro HTTP...), o app tenta sozinho (plano B) e, se também falhar, mostra o motivo.
+                val js = HTTP_DL_JS
+                    .replace("__T__", tk)
+                    .replace("__U__", org.json.JSONObject.quote(u))
+                    .replace("__N__", org.json.JSONObject.quote(fin))
+                    .replace("__M__", org.json.JSONObject.quote(mime ?: ""))
+                w.evaluateJavascript(js, null)
+                say("Baixando " + DownloadFolders.label(DownloadFolders.current(this), fin) + "…")
                 return@setDownloadListener
             }
             enqueueDownload(u, ua, cd, mime, w)
         }
     }
+
+    private val HTTP_DL_JS = """(function(){var T='__T__',U=__U__,N=__N__,M=__M__;var LN=window.__lastDl||'';window.__lastDl='';if(LN)N=LN;
+function fail(m){try{AndroidDl.dlHttpFail(T,String(m));}catch(e){}}
+(async function(){try{
+var r=await fetch(U,{credentials:'include'});
+if(!r.ok){fail('HTTP '+r.status);return;}
+if(!r.body||!r.body.getReader){fail('sem stream');return;}
+var n=parseInt(r.headers.get('content-length')||'0',10)||0;
+var mt=(r.headers.get('content-type')||M||'application/octet-stream');
+AndroidDl.dlBegin(T,mt,N,n);
+var rd=r.body.getReader(),buf=[],sz=0;
+async function flush(){if(!sz)return;var b=new Blob(buf);buf=[];sz=0;
+var s=await new Promise(function(res,rej){var f=new FileReader();f.onload=function(){res(f.result);};f.onerror=function(){rej(f.error);};f.readAsDataURL(b);});
+AndroidDl.dlChunk(T,s.substring(s.indexOf(',')+1));}
+while(true){var x=await rd.read();if(x.done)break;buf.push(x.value);sz+=x.value.length;if(sz>=786432)await flush();}
+await flush();
+AndroidDl.dlEnd(T);
+}catch(e){fail(e&&e.message?e.message:e);}})();})()"""
 
     private val HOOK_JS = """(function(){if(window.__dlHook)return;window.__dlHook=1;var oc=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){try{if(this.download)window.__lastDl=this.download;}catch(e){}return oc.apply(this,arguments);};var od=EventTarget.prototype.dispatchEvent;EventTarget.prototype.dispatchEvent=function(ev){try{if(this instanceof HTMLAnchorElement&&ev&&ev.type==='click'&&this.download)window.__lastDl=this.download;}catch(e){}return od.apply(this,arguments);};document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a[download]'):null;if(a&&a.download)window.__lastDl=a.download;},true);})();"""
 
