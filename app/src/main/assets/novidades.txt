@@ -1,3 +1,12 @@
+#id 2026-12-05-a
+#titulo Gerenciador de arquivos
+- NOVO: botão Arquivos no menu abre o gerenciador do celular
+- Mostra o espaço total, usado e livre; toque no cartão para ver quanto ocupam vídeos, fotos, áudios, ZIPs, APKs e documentos
+- Cada pasta mostra quanto pesa, com uma barra de comparação; organize por tamanho, nome, data ou tipo
+- Lista dos 100 maiores arquivos do celular
+- Segure para marcar vários: copiar, recortar, colar, excluir, renomear, compactar em ZIP e compartilhar
+- Toque num ZIP para ver o que tem dentro, e extraia tudo ou só o que marcar
+
 #id 2026-11-29-a
 #titulo Downloads de qualquer tamanho
 - Arquivos grandes que o Claude gera agora baixam direto aqui no app: antes o arquivo inteiro passava de uma vez por dentro do app e falhava quando era grande; agora vai em pedaços e é gravado direto no disco, sem limite de tamanho

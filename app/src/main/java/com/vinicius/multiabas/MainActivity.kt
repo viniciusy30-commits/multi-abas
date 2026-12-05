@@ -1271,6 +1271,7 @@ window.addEventListener('click',function(e){
             Tile(R.drawable.ic_refresh, "Recarregar") { webs[tabs[cur].id]?.reload() },
             Tile(R.drawable.ic_folder, "Projetos") { projectPicker() },
             Tile(R.drawable.ic_star, "Navegador") { linkBrowser.openPanel() },
+            Tile(R.drawable.ic_storage, "Arquivos") { FileManager.open(this) },
             Tile(R.drawable.ic_settings, "Ajustes") { settings() }
         ))
         BuildPopup.last?.let { bp -> sh.row(R.drawable.ic_download, "Ver entrega / build", bp.statusText()) { bp.reopen() } }

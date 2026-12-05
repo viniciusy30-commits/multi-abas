@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <external-path name="storage" path="." />
+    <cache-path name="fm_open" path="fm_open/" />
     <cache-path name="updates" path="updates/" />
     <cache-path name="game_apks" path="game_apks/" />
     <cache-path name="repo_zips" path="repo_zips/" />
