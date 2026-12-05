@@ -1,3 +1,7 @@
+#id 2026-12-05-b
+#titulo Gerenciador: abrir pastas
+- Corrigido: tocar numa pasta, arquivo ou ZIP no gerenciador não abria nada
+
 #id 2026-12-05-a
 #titulo Gerenciador de arquivos
 - NOVO: botão Arquivos no menu abre o gerenciador do celular

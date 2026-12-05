@@ -1,4 +1,3 @@
-# Entrega: gerenciador de arquivos
+# Entrega: correção do gerenciador de arquivos
 
-Novo: FileManager.kt (tela), FileOps.kt (copiar, mover, excluir, zip), ic_storage.xml.
-Mudou: MainActivity.kt (botão Arquivos no menu), file_paths.xml, novidades.txt.
+Corrigido: tocar numa pasta, arquivo ou ZIP não abria (FileManager.kt). Mudou também novidades.txt.

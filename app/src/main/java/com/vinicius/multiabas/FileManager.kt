@@ -373,6 +373,8 @@ object FileManager {
         fun rowView(r: Row): View {
             val line = LinearLayout(a).apply {
                 gravity = Gravity.CENTER_VERTICAL
+                // sem isto o botão ⋮ da linha "rouba" o toque e a lista não abre a pasta
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 setPadding(0, dp(8), 0, dp(8))
                 if (r.key in selected) background = Ui.shape(a, Ui.color(a, R.color.accent_soft), 12)
             }
@@ -401,7 +403,7 @@ object FileManager {
             col.addView(label(parts.joinToString(" · "), 12f, cMuted).apply { maxLines = 2 })
             col.addView(bar(cAccent).apply { progress = (r.size * 1000 / maxSize).toInt() }, LinearLayout.LayoutParams(-1, dp(6)))
             line.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-            line.addView(button("⋮", cMuted, 0) { itemMenu(r) }.apply { textSize = 18f }, LinearLayout.LayoutParams(dp(42), dp(46)))
+            line.addView(button("⋮", cMuted, 0) { itemMenu(r) }.apply { textSize = 18f; isFocusable = false }, LinearLayout.LayoutParams(dp(42), dp(46)))
             return line
         }
 
