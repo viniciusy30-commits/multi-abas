@@ -1,3 +1,3 @@
-# Entrega: correção do gerenciador de arquivos
+# Entrega: enviar ZIP pelo gerenciador de arquivos
 
-Corrigido: tocar numa pasta, arquivo ou ZIP não abria (FileManager.kt). Mudou também novidades.txt.
+Novo: enviar um ZIP do celular para a _incoming de um projeto (FileManager.kt, MainActivity.kt), até 95 MB (GitHubDelivery.kt). Mudou também novidades.txt.

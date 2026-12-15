@@ -1451,6 +1451,48 @@ window.addEventListener('click',function(e){
         }.start()
     }
 
+    /** Envia um ZIP que já está no celular (gerenciador de arquivos) para a _incoming de um projeto. */
+    fun sendZipFileToProject(f: java.io.File) {
+        // avisos em Toast: o Snackbar ficaria escondido atrás do gerenciador
+        fun warn(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show()
+        if (Projects.token(this).isBlank()) { warn("Configure o Token do GitHub em Configurações"); return }
+        val curId = Projects.currentId(this)
+        // o projeto atual aparece primeiro na lista
+        val projects = Projects.load(this).sortedByDescending { it.id == curId }
+        if (projects.isEmpty()) { warn("Cadastre um projeto primeiro"); return }
+        if (!f.isFile || f.length() == 0L) { warn("Arquivo vazio ou não encontrado"); return }
+        if (f.length() > ZIP_FILE_SEND_MAX) {
+            warn("ZIP grande demais para enviar (máximo ${ZIP_FILE_SEND_MAX / (1024 * 1024)} MB)")
+            return
+        }
+        val labels = projects.map { it.name + (if (it.id == curId) " (atual)" else "") + "\n" + it.fullRepo() + "/" + it.pathFor(f.name) }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Enviar ${f.name} para…")
+            .setItems(labels.toTypedArray()) { _, i ->
+                val proj = projects[i]
+                warn("Preparando ${f.name}…")
+                Thread {
+                    try {
+                        val bytes = f.readBytes()
+                        if (!looksLikeZipBytes(bytes)) {
+                            runOnUiThread { warn("Este arquivo não é um ZIP válido") }
+                            return@Thread
+                        }
+                        val norm = ZipNormalizer.normalize(bytes, proj.repo)
+                        runOnUiThread { deliverZipNow(proj, f.name, norm.bytes, norm.notes) }
+                    } catch (_: OutOfMemoryError) {
+                        runOnUiThread { warn("Faltou memória para enviar este ZIP") }
+                    } catch (e: Exception) {
+                        runOnUiThread { warn("Não consegui ler o arquivo: ${e.message}") }
+                    }
+                }.start()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private val ZIP_FILE_SEND_MAX = 95L * 1024 * 1024
+
     private fun deliverZipNow(proj: Project, zipName: String, bytes: ByteArray, notes: List<String>) {
         val guessTab = tabs.getOrNull(cur)?.takeIf { webs[it.id]?.url?.contains("claude.ai") == true }?.id ?: Script.chatTabId
         val fixTab = autoFix.tabFor(guessTab)

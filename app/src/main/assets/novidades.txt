@@ -1,3 +1,9 @@
+#id 2026-12-15-a
+#titulo Enviar ZIP do celular para o projeto
+- NOVO: no gerenciador, toque no ⋮ de um ZIP e escolha "Enviar para o projeto (_incoming)": ele sobe direto para o GitHub, sem baixar de novo
+- Você escolhe o projeto na hora (o atual vem primeiro) e acompanha o build na mesma janela de entrega
+- Aceita ZIP de até 95 MB
+
 #id 2026-12-05-b
 #titulo Gerenciador: abrir pastas
 - Corrigido: tocar numa pasta, arquivo ou ZIP no gerenciador não abria nada

@@ -498,6 +498,7 @@ object FileManager {
             val f = r.file ?: return
             val o = ArrayList<Pair<String, () -> Unit>>()
             o.add("Abrir" to { openRow(r) })
+            if (!r.isDir && ext(f.name) == "zip") o.add("Enviar para o projeto (_incoming)" to { sendToProject(f) })
             if (!r.isDir && isZip(f.name)) o.add("Abrir com outro app" to { openFile(f) })
             if (!r.isDir && isZip(f.name)) o.add("Extrair" to { extract(f, null, "") })
             o.add("Copiar" to { toClip(listOf(f), false) })
@@ -513,12 +514,18 @@ object FileManager {
 
         fun moreMenu(sel: List<File>) {
             val o = ArrayList<Pair<String, () -> Unit>>()
+            if (sel.size == 1 && sel[0].isFile && ext(sel[0].name) == "zip")
+                o.add("Enviar para o projeto (_incoming)" to { sendToProject(sel[0]) })
             if (sel.size == 1) o.add("Renomear" to { rename(sel[0]) })
             o.add("Compactar em ZIP" to { compress(sel) })
             if (sel.all { it.isFile && isZip(it.name) }) o.add("Extrair" to { extractMany(sel) })
             if (sel.all { it.isFile }) o.add("Compartilhar" to { share(sel) })
             o.add("Detalhes" to { details(sel) })
             choose("${sel.size} marcado(s)", o)
+        }
+
+        fun sendToProject(f: File) {
+            (a as? MainActivity)?.sendZipFileToProject(f)
         }
 
         fun ask(t: String, initial: String, ok: (String) -> Unit) {

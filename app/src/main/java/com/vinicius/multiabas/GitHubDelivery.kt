@@ -293,23 +293,36 @@ object GitHubDelivery {
     ): Result {
         val existing = apiGet(token, "/repos/${p.fullRepo()}/contents/${Uri.encode(path, "/")}?ref=${Uri.encode(branch)}")
         val sha = existing?.optString("sha")
-        val body = JSONObject()
-            .put("message", message)
-            .put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
-            .put("branch", branch)
-        if (!sha.isNullOrBlank()) body.put("sha", sha)
+        // o conteúdo (base64) vai direto para a conexão: montar o JSON inteiro na memória estoura com ZIP grande
+        val meta = JSONObject().put("message", message).put("branch", branch)
+        if (!sha.isNullOrBlank()) meta.put("sha", sha)
+        val head = (meta.toString().dropLast(1) + ",\"content\":\"").toByteArray(StandardCharsets.UTF_8)
+        val tail = "\"}".toByteArray(StandardCharsets.UTF_8)
+        val encodedSize = (bytes.size + 2L) / 3L * 4L
 
         val url = URL("$API/repos/${p.fullRepo()}/contents/${Uri.encode(path, "/")}")
         val c = url.openConnection() as HttpURLConnection
         c.requestMethod = "PUT"
         c.connectTimeout = 30000
-        c.readTimeout = 60000
+        c.readTimeout = 10 * 60 * 1000
         c.doOutput = true
+        c.setFixedLengthStreamingMode(head.size + encodedSize + tail.size)
         c.setRequestProperty("Accept", "application/vnd.github+json")
         c.setRequestProperty("Authorization", "Bearer $token")
         c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
         c.setRequestProperty("Content-Type", "application/json")
-        c.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
+        c.outputStream.use { out ->
+            out.write(head)
+            // blocos múltiplos de 3 bytes: o base64 de cada um emenda no próximo sem "=" no meio
+            val step = 48 * 1024
+            var off = 0
+            while (off < bytes.size) {
+                val len = minOf(step, bytes.size - off)
+                out.write(Base64.encode(bytes, off, len, Base64.NO_WRAP))
+                off += len
+            }
+            out.write(tail)
+        }
         val code = c.responseCode
         val text = try {
             (if (code in 200..299) c.inputStream else c.errorStream).bufferedReader().readText()
